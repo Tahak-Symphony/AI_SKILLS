@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>App permission enforcement — PodAppPermissionFilter → PodAppPermissionEnforcer</title>
+<script src="https://unpkg.com/cytoscape@3.30.2/dist/cytoscape.min.js"></script>
+<script src="https://unpkg.com/dagre@0.8.5/dist/dagre.min.js"></script>
+<script src="https://unpkg.com/cytoscape-dagre@2.5.0/cytoscape-dagre.js"></script>
+<style>
+  :root {
+    --bg: #f7f8fa; --panel: #ffffff; --ink: #1d2330; --muted: #677085; --line: #d9dde5;
+    --web: #3b6fd8; --service: #7a4fd1; --data: #c47a12; --other: #4b5568;
+    --entry: #1f5fbf; --ext: #8a93a3; --ok: #2f8f4e; --err: #c2413a; --dec: #b08900;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); display: flex; height: 100vh; }
+  #main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  header { padding: 14px 20px 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { margin: 0; font-size: 17px; }
+  header p { margin: 4px 0 0; color: var(--muted); max-width: 900px; }
+  #legend { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 8px; font-size: 12px; color: var(--muted); }
+  #legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; background: var(--c); }
+  #cy { flex: 1; }
+  aside { width: 380px; border-left: 1px solid var(--line); background: var(--panel); padding: 18px 20px; overflow-y: auto; }
+  aside .hint { color: var(--muted); }
+  aside .kind { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  aside h2 { margin: 2px 0 0; font-size: 16px; word-break: break-word; }
+  aside h3 { margin: 16px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  aside code { font: 12px/1.4 ui-monospace, Menlo, monospace; background: #f0f2f6; padding: 6px 8px; border-radius: 4px; display: block; white-space: pre-wrap; word-break: break-word; }
+  aside ul { margin: 0; padding-left: 18px; }
+  aside li { margin: 3px 0; }
+  aside a.ide { display: inline-block; margin-top: 10px; color: var(--web); font-size: 13px; }
+  .pin { font-size: 11px; color: var(--dec); margin-left: 6px; }
+</style>
+</head>
+<body>
+<div id="main">
+  <header>
+    <h1 id="title"></h1>
+    <p id="desc"></p>
+    <div id="legend">
+      <span style="--c:var(--web)">web</span><span style="--c:var(--service)">service</span>
+      <span style="--c:var(--data)">data</span><span style="--c:var(--dec)">decision</span>
+      <span style="--c:var(--ext)">external</span><span style="--c:var(--ok)">success</span>
+      <span style="--c:var(--err)">error</span>
+      <span style="--c:transparent">— hover a block for details · click to pin · drag / scroll to move</span>
+    </div>
+  </header>
+  <div id="cy"></div>
+</div>
+<aside id="panel"><p class="hint">Hover a block to see what it does.</p></aside>
+<script>
+const FLOW = {"title": "App permission enforcement \u2014 PodAppPermissionFilter \u2192 PodAppPermissionEnforcer", "description": "For OBO / app sessions on pod API calls, checks the URL against the app's accepted permissions, then (premium or entitlement-guarded URLs) that the app's service account is active, not suspended and entitled. Any failure ends in 403.", "repoRoot": "/Users/taha.kherraf/git-clone/SBE", "nodes": [{"id": "req", "type": "entry", "label": "Pod API request", "summary": ["Any request going through PodAppPermissionFilter", "Carries a sessionToken header or a CREDENTIAL request attribute"]}, {"id": "filter", "type": "method", "layer": "web", "class": "PodAppPermissionFilter", "method": "doFilter", "signature": "void doFilter(ServletRequest, ServletResponse, FilterChain)", "file": "commons/maestrocommons/src/main/java/com/symphony/commons/web/servlets/filters/PodAppPermissionFilter.java", "line": 51, "summary": ["Lowercases the URI, uppercases the method", "sessionToken header: loads the session, deserializes the SessionToken, takes appId and userId", "Else: takes appId and identifier from the ICredential attribute", "No appId (not an app/OBO session): passes straight through"], "sideEffects": ["Mongo/Redis read: session lookup via SessionMaestro"], "throws": ["ApplicationEntitlementException \u2192 403 with the message", "InternalServerErrorException \u2192 500 (header path only)", "SessionMaestroException / SessionTokenParsingException \u2192 logged, request continues"]}, {"id": "sess", "type": "external", "label": "SessionMaestro.getSession", "summary": ["Resolve sessionToken to a SessionPOJO"]}, {"id": "hasApp", "type": "decision", "label": "session has appId?"}, {"id": "authz", "type": "method", "layer": "service", "class": "AppPermissionEnforcer", "method": "isUrlAuthorized", "signature": "boolean isUrlAuthorized(String appId, Long userId, String httpMethod, String url)", "file": "commons/runtimecommons/src/main/java/com/symphony/data/appstore/common/entitlement/AppPermissionEnforcer.java", "line": 48, "summary": ["Finds the AppPermissibleUrl matching method + URL (static table, first match)", "Rejects URLs with no match or no allowed app permissions", "Then checks the app's permissions, premium path, and service-account entitlements"], "throws": ["ApplicationEntitlementException \u2192 403"]}, {"id": "urlKnown", "type": "decision", "label": "URL in AppPermissibleUrls with permissions?"}, {"id": "perms", "type": "method", "layer": "service", "class": "PodAppPermissionEnforcer", "method": "retrieveAppPermissions", "signature": "Set<AppEntitleableID> retrieveAppPermissions(String appId, Long userId)", "file": "commons/maestrocommons/src/main/java/com/symphony/commons/web/servlets/PodAppPermissionEnforcer.java", "line": 82, "summary": ["UserAppMaestro.getKnownAppPermissions(userId, appId)", "Null (app not installed for user) becomes an empty set"], "sideEffects": ["Mongo read: user app view by (appGroupId, userId)"], "throws": ["DBException \u2192 wrapped as ApplicationEntitlementException \u2192 403"]}, {"id": "mongoApp", "type": "external", "label": "Mongo: AppRepositoryDao.findOneByAppGroupId(appId, userId)", "summary": ["UserAppView: known app permissions + appServiceAccountId", "Read up to 3 times per request (permissions, active check, entitlement)"]}, {"id": "permMatch", "type": "decision", "label": "app has one of the URL's permissions?"}, {"id": "premium", "type": "decision", "label": "PREMIUM_API url AND premium controls enabled?", "summary": ["isPremiumApiControlsEnabled: maestro property MAESTRO_PREMIUM_API_CONTROLS_ENABLED, memoized, default false"]}, {"id": "premAuth", "type": "method", "layer": "service", "class": "AppPermissionEnforcer", "method": "isPremiumApiAuthorized", "signature": "boolean isPremiumApiAuthorized(String appId, Long userId)", "file": "commons/runtimecommons/src/main/java/com/symphony/data/appstore/common/entitlement/AppPermissionEnforcer.java", "line": 134, "summary": ["Service account must be active and not suspended", "Symphony-managed (built-in) app \u2192 allowed", "Pod setting API_PREMIUM_APIS_ENABLED on \u2192 allowed", "Else service account needs CAN_READ_DATAHOSE or CAN_CREATE_DATAHOSE (any-of)"], "throws": ["ApplicationEntitlementException \u2192 403"]}, {"id": "premMgd", "type": "decision", "label": "symphony managed OR premium APIs enabled on pod?"}, {"id": "premSetting", "type": "method", "layer": "service", "class": "PodAppPermissionEnforcer", "method": "isPremiumApisEnabled", "signature": "boolean isPremiumApisEnabled()", "file": "commons/maestrocommons/src/main/java/com/symphony/commons/web/servlets/PodAppPermissionEnforcer.java", "line": 116, "summary": ["Reads API_PREMIUM_APIS_ENABLED system setting from cache", "Fails closed (false) on UncheckedExecutionException"], "sideEffects": ["System settings cache read"]}, {"id": "datahose", "type": "method", "layer": "service", "class": "PodAppPermissionEnforcer", "method": "isAppServiceAccountEntitledToAny", "signature": "boolean isAppServiceAccountEntitledToAny(IEntitlement, Set<String>)", "file": "commons/maestrocommons/src/main/java/com/symphony/commons/web/servlets/PodAppPermissionEnforcer.java", "line": 105, "summary": ["Loads the service account entitlement first (retrieveAppServiceAccountEntitlement)", "EntitlementChecker: true if any datahose entitlement is granted"]}, {"id": "needEnt", "type": "decision", "label": "URL requires service-account entitlements?"}, {"id": "managed", "type": "method", "layer": "service", "class": "PodAppPermissionEnforcer", "method": "isSymphonyManagedApp", "signature": "boolean isSymphonyManagedApp(String appId)", "file": "commons/maestrocommons/src/main/java/com/symphony/commons/web/servlets/PodAppPermissionEnforcer.java", "line": 129, "summary": ["Local Guava cache (5 min, 1000 entries) keyed by appId", "Miss: AppStoreApp by appGroupId, true if symphonyManaged == TRUE", "Fails closed on ExecutionException"], "sideEffects": ["In-memory cache read/write", "Mongo read on miss: AppStoreApp"]}, {"id": "mongoStore", "type": "external", "label": "Mongo: AppRepositoryDao.findOneByAppGroupId(appId)", "summary": ["AppStoreApp.symphonyManaged flag"]}, {"id": "active", "type": "method", "layer": "service", "class": "PodAppPermissionEnforcer", "method": "isAppServiceAccountActive", "signature": "boolean isAppServiceAccountActive(String appId, Long userId)", "file": "commons/maestrocommons/src/main/java/com/symphony/commons/web/servlets/PodAppPermissionEnforcer.java", "line": 142, "summary": ["Loads the UserAppView for (userId, appId)", "No view or no appServiceAccountId \u2192 false (uncommitted change)", "Else UserMaestro.isActiveAndNotSuspended(serviceAccountId)", "Fails closed on DBException"], "sideEffects": ["Mongo read: user app view", "Mongo read: users exists query"]}, {"id": "mongoUser", "type": "external", "label": "Mongo: users exists(userId, active=true, suspended\u2260true)", "summary": ["UserMaestro: external users short-circuit to true", "UserDao.isActiveAndNotSuspended uses $ne true since suspended is often absent"]}, {"id": "isActive", "type": "decision", "label": "service account active & not suspended?"}, {"id": "ent", "type": "method", "layer": "service", "class": "PodAppPermissionEnforcer", "method": "retrieveAppServiceAccountEntitlement", "signature": "IEntitlement retrieveAppServiceAccountEntitlement(String appId, Long userId)", "file": "commons/maestrocommons/src/main/java/com/symphony/commons/web/servlets/PodAppPermissionEnforcer.java", "line": 89, "summary": ["Loads UserAppView again; no service account \u2192 empty dummy Entitlement", "Else UserMaestro.getEntitlement(serviceAccountId)", "Symphony-managed + premium URL: CAN_CREATE_DATAHOSE is dropped from the required set"], "sideEffects": ["Mongo read: user app view", "Mongo/cache read: user entitlement"], "throws": ["DBException \u2192 ApplicationEntitlementException \u2192 403"]}, {"id": "allEnt", "type": "method", "layer": "service", "class": "PodAppPermissionEnforcer", "method": "isAppServiceAccountEntitled", "signature": "boolean isAppServiceAccountEntitled(IEntitlement, Set<String>)", "file": "commons/maestrocommons/src/main/java/com/symphony/commons/web/servlets/PodAppPermissionEnforcer.java", "line": 99, "summary": ["EntitlementChecker: every required entitlement must be granted (all-of)"]}, {"id": "chain", "type": "success", "label": "chain.doFilter \u2192 resource"}, {"id": "forbidden", "type": "error", "label": "403 Forbidden (ApplicationEntitlementException message)"}, {"id": "ise", "type": "error", "label": "500 Internal Server Error"}], "edges": [{"from": "req", "to": "filter"}, {"from": "filter", "to": "sess", "label": "sessionToken header"}, {"from": "sess", "to": "hasApp"}, {"from": "filter", "to": "hasApp", "label": "CREDENTIAL attribute"}, {"from": "filter", "to": "chain", "label": "no token, no credential / session lookup failed"}, {"from": "filter", "to": "ise", "label": "InternalServerErrorException", "kind": "error"}, {"from": "hasApp", "to": "chain", "label": "no (user session)"}, {"from": "hasApp", "to": "authz", "label": "yes (OBO / app)"}, {"from": "authz", "to": "urlKnown"}, {"from": "urlKnown", "to": "forbidden", "label": "no", "kind": "error"}, {"from": "urlKnown", "to": "perms", "label": "yes"}, {"from": "perms", "to": "mongoApp"}, {"from": "perms", "to": "permMatch"}, {"from": "perms", "to": "forbidden", "label": "DBException", "kind": "error"}, {"from": "permMatch", "to": "forbidden", "label": "empty / no overlap", "kind": "error"}, {"from": "permMatch", "to": "premium", "label": "yes"}, {"from": "premium", "to": "premAuth", "label": "yes"}, {"from": "premium", "to": "needEnt", "label": "no"}, {"from": "premAuth", "to": "active", "label": "1. active check"}, {"from": "premAuth", "to": "premMgd", "label": "2. if active"}, {"from": "premAuth", "to": "forbidden", "label": "inactive", "kind": "error"}, {"from": "premMgd", "to": "premSetting", "label": "not managed"}, {"from": "premMgd", "to": "chain", "label": "managed / setting on"}, {"from": "premSetting", "to": "datahose", "label": "setting off"}, {"from": "datahose", "to": "chain", "label": "has a datahose entitlement"}, {"from": "datahose", "to": "forbidden", "label": "none / null entitlement", "kind": "error"}, {"from": "needEnt", "to": "chain", "label": "no"}, {"from": "needEnt", "to": "managed", "label": "yes"}, {"from": "managed", "to": "mongoStore", "label": "cache miss"}, {"from": "managed", "to": "active"}, {"from": "active", "to": "mongoApp"}, {"from": "active", "to": "mongoUser", "label": "has service account"}, {"from": "active", "to": "isActive"}, {"from": "isActive", "to": "forbidden", "label": "no", "kind": "error"}, {"from": "isActive", "to": "ent", "label": "yes"}, {"from": "ent", "to": "allEnt"}, {"from": "ent", "to": "forbidden", "label": "DBException", "kind": "error"}, {"from": "allEnt", "to": "chain", "label": "all granted"}, {"from": "allEnt", "to": "forbidden", "label": "missing / null", "kind": "error"}], "ide": "idea"};
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+document.getElementById("title").textContent = FLOW.title || "Flowchart";
+document.getElementById("desc").textContent = FLOW.description || "";
+
+const colorOf = n => ({
+  entry: css("--entry"), decision: css("--dec"), external: css("--ext"), success: css("--ok"), error: css("--err"),
+  method: css("--" + (n.layer || "other")) || css("--other")
+}[n.type]);
+const shapeOf = t => ({ entry: "round-rectangle", method: "round-rectangle", decision: "diamond", external: "barrel", success: "round-rectangle", error: "round-rectangle" }[t]);
+const labelOf = n => n.type === "method" ? `${n.class}\n${n.method}()` : n.label;
+
+const elements = [
+  ...FLOW.nodes.map(n => {
+    const label = labelOf(n);
+    const longest = Math.max(...label.split("\n").map(l => l.length));
+    const lines = label.split("\n").length;
+    const dec = n.type === "decision";
+    return { data: { ...n, _label: label, _color: colorOf(n), _shape: shapeOf(n.type),
+      _w: Math.min(260, longest * 7.4 + (dec ? 60 : 30)), _h: lines * 18 + (dec ? 40 : 22) } };
+  }),
+  ...FLOW.edges.map((e, i) => ({ data: { id: "e" + i, source: e.from, target: e.to, label: e.label || "", kind: e.kind || "normal" } }))
+];
+
+const cy = cytoscape({
+  container: document.getElementById("cy"),
+  elements,
+  wheelSensitivity: 0.25,
+  layout: { name: "dagre", rankDir: "TB", nodeSep: 40, rankSep: 55, edgeSep: 15 },
+  style: [
+    { selector: "node", style: {
+      shape: "data(_shape)", width: "data(_w)", height: "data(_h)", label: "data(_label)",
+      "text-wrap": "wrap", "text-max-width": 250, "text-valign": "center", "text-halign": "center",
+      "font-size": 12, "font-family": "ui-monospace, Menlo, monospace", color: "#fff",
+      "background-color": "data(_color)", "border-width": 0
+    }},
+    { selector: "node[type='method']", style: { "font-weight": 600 } },
+    { selector: "node[type='decision']", style: { "font-family": "-apple-system, sans-serif", "font-size": 11 } },
+    { selector: "edge", style: {
+      width: 1.6, "curve-style": "bezier", "target-arrow-shape": "triangle", "arrow-scale": 0.9,
+      "line-color": "#9aa3b2", "target-arrow-color": "#9aa3b2",
+      label: "data(label)", "font-size": 10.5, color: "#4b5568",
+      "text-background-color": css("--bg"), "text-background-opacity": 1, "text-background-padding": 2
+    }},
+    { selector: "edge[kind='error']", style: { "line-color": css("--err"), "target-arrow-color": css("--err"), color: css("--err") } },
+    { selector: "edge[kind='async']", style: { "line-style": "dashed" } },
+    { selector: ".faded", style: { opacity: 0.22 } },
+    { selector: "node.focus", style: { "border-width": 3, "border-color": "#111" } }
+  ]
+});
+
+const panel = document.getElementById("panel");
+let pinned = null;
+
+function ideLink(n) {
+  if (!n.file) return "";
+  const abs = FLOW.repoRoot ? FLOW.repoRoot.replace(/\/$/, "") + "/" + n.file.replace(/^\//, "") : n.file;
+  const line = n.line || 1;
+  const href = FLOW.ide === "vscode"
+    ? `vscode://file/${encodeURI(abs)}:${line}`
+    : `idea://open?file=${encodeURIComponent(abs)}&line=${line}`;
+  return `<a class="ide" href="${href}">Open in ${FLOW.ide === "vscode" ? "VS Code" : "IntelliJ"} ↗</a>`;
+}
+const list = (title, items) => items && items.length ? `<h3>${title}</h3><ul>${items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>` : "";
+
+function show(n) {
+  const kind = n.type === "method" ? `${n.layer || "method"} · method` : n.type;
+  const name = n.type === "method" ? `${esc(n.class)}<br>${esc(n.method)}()` : esc(n.label);
+  panel.innerHTML = `
+    <div class="kind">${esc(kind)}${pinned ? '<span class="pin">● pinned</span>' : ""}</div>
+    <h2>${name}</h2>
+    ${n.signature ? `<h3>Signature</h3><code>${esc(n.signature)}</code>` : ""}
+    ${n.file ? `<h3>Location</h3><code>${esc(n.file)}${n.line ? ":" + n.line : ""}</code>${ideLink(n)}` : ""}
+    ${list("What it does", n.summary)}
+    ${list("Side effects", n.sideEffects)}
+    ${list("Throws", n.throws)}`;
+}
+
+function focus(node) {
+  cy.elements().addClass("faded").removeClass("focus");
+  node.closedNeighborhood().removeClass("faded");
+  node.addClass("focus");
+}
+function clearFocus() { cy.elements().removeClass("faded focus"); }
+
+cy.on("mouseover", "node", e => { if (!pinned) { show(e.target.data()); focus(e.target); } });
+cy.on("mouseout", "node", () => { if (!pinned) clearFocus(); });
+cy.on("tap", "node", e => { pinned = e.target; focus(pinned); show(pinned.data()); });
+cy.on("tap", e => { if (e.target === cy) { pinned = null; clearFocus(); panel.innerHTML = '<p class="hint">Hover a block to see what it does.</p>'; } });
+</script>
+</body>
+</html>
