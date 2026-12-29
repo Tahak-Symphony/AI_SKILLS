@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>__TITLE__</title>
+<script src="https://unpkg.com/cytoscape@3.30.2/dist/cytoscape.min.js"></script>
+<script src="https://unpkg.com/dagre@0.8.5/dist/dagre.min.js"></script>
+<script src="https://unpkg.com/cytoscape-dagre@2.5.0/cytoscape-dagre.js"></script>
+<style>
+  :root {
+    --bg: #f7f8fa; --panel: #ffffff; --ink: #1d2330; --muted: #677085; --line: #d9dde5;
+    --web: #3b6fd8; --service: #7a4fd1; --data: #c47a12; --other: #4b5568;
+    --entry: #1f5fbf; --ext: #8a93a3; --ok: #2f8f4e; --err: #c2413a; --dec: #b08900;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); display: flex; height: 100vh; }
+  #main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  header { padding: 14px 20px 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { margin: 0; font-size: 17px; }
+  header p { margin: 4px 0 0; color: var(--muted); max-width: 900px; }
+  #legend { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 8px; font-size: 12px; color: var(--muted); }
+  #legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; background: var(--c); }
+  #cy { flex: 1; }
+  aside { width: 380px; border-left: 1px solid var(--line); background: var(--panel); padding: 18px 20px; overflow-y: auto; }
+  aside .hint { color: var(--muted); }
+  aside .kind { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  aside h2 { margin: 2px 0 0; font-size: 16px; word-break: break-word; }
+  aside h3 { margin: 16px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  aside code { font: 12px/1.4 ui-monospace, Menlo, monospace; background: #f0f2f6; padding: 6px 8px; border-radius: 4px; display: block; white-space: pre-wrap; word-break: break-word; }
+  aside ul { margin: 0; padding-left: 18px; }
+  aside li { margin: 3px 0; }
+  aside a.ide { display: inline-block; margin-top: 10px; color: var(--web); font-size: 13px; }
+  .pin { font-size: 11px; color: var(--dec); margin-left: 6px; }
+</style>
+</head>
+<body>
+<div id="main">
+  <header>
+    <h1 id="title"></h1>
+    <p id="desc"></p>
+    <div id="legend">
+      <span style="--c:var(--web)">web</span><span style="--c:var(--service)">service</span>
+      <span style="--c:var(--data)">data</span><span style="--c:var(--dec)">decision</span>
+      <span style="--c:var(--ext)">external</span><span style="--c:var(--ok)">success</span>
+      <span style="--c:var(--err)">error</span>
+      <span style="--c:transparent">— hover a block for details · click to pin · drag / scroll to move</span>
+    </div>
+  </header>
+  <div id="cy"></div>
+</div>
+<aside id="panel"><p class="hint">Hover a block to see what it does.</p></aside>
+<script>
+const FLOW = /*__FLOW_DATA__*/null;
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+document.getElementById("title").textContent = FLOW.title || "Flowchart";
+document.getElementById("desc").textContent = FLOW.description || "";
+
+const colorOf = n => ({
+  entry: css("--entry"), decision: css("--dec"), external: css("--ext"), success: css("--ok"), error: css("--err"),
+  method: css("--" + (n.layer || "other")) || css("--other")
+}[n.type]);
+const shapeOf = t => ({ entry: "round-rectangle", method: "round-rectangle", decision: "diamond", external: "barrel", success: "round-rectangle", error: "round-rectangle" }[t]);
+const labelOf = n => n.type === "method" ? `${n.class}\n${n.method}()` : n.label;
+
+const elements = [
+  ...FLOW.nodes.map(n => {
+    const label = labelOf(n);
+    const longest = Math.max(...label.split("\n").map(l => l.length));
+    const lines = label.split("\n").length;
+    const dec = n.type === "decision";
+    return { data: { ...n, _label: label, _color: colorOf(n), _shape: shapeOf(n.type),
+      _w: Math.min(260, longest * 7.4 + (dec ? 60 : 30)), _h: lines * 18 + (dec ? 40 : 22) } };
+  }),
+  ...FLOW.edges.map((e, i) => ({ data: { id: "e" + i, source: e.from, target: e.to, label: e.label || "", kind: e.kind || "normal" } }))
+];
+
+const cy = cytoscape({
+  container: document.getElementById("cy"),
+  elements,
+  wheelSensitivity: 0.25,
+  layout: { name: "dagre", rankDir: "TB", nodeSep: 40, rankSep: 55, edgeSep: 15 },
+  style: [
+    { selector: "node", style: {
+      shape: "data(_shape)", width: "data(_w)", height: "data(_h)", label: "data(_label)",
+      "text-wrap": "wrap", "text-max-width": 250, "text-valign": "center", "text-halign": "center",
+      "font-size": 12, "font-family": "ui-monospace, Menlo, monospace", color: "#fff",
+      "background-color": "data(_color)", "border-width": 0
+    }},
+    { selector: "node[type='method']", style: { "font-weight": 600 } },
+    { selector: "node[type='decision']", style: { "font-family": "-apple-system, sans-serif", "font-size": 11 } },
+    { selector: "edge", style: {
+      width: 1.6, "curve-style": "bezier", "target-arrow-shape": "triangle", "arrow-scale": 0.9,
+      "line-color": "#9aa3b2", "target-arrow-color": "#9aa3b2",
+      label: "data(label)", "font-size": 10.5, color: "#4b5568",
+      "text-background-color": css("--bg"), "text-background-opacity": 1, "text-background-padding": 2
+    }},
+    { selector: "edge[kind='error']", style: { "line-color": css("--err"), "target-arrow-color": css("--err"), color: css("--err") } },
+    { selector: "edge[kind='async']", style: { "line-style": "dashed" } },
+    { selector: ".faded", style: { opacity: 0.22 } },
+    { selector: "node.focus", style: { "border-width": 3, "border-color": "#111" } }
+  ]
+});
+
+const panel = document.getElementById("panel");
+let pinned = null;
+
+function ideLink(n) {
+  if (!n.file) return "";
+  const abs = FLOW.repoRoot ? FLOW.repoRoot.replace(/\/$/, "") + "/" + n.file.replace(/^\//, "") : n.file;
+  const line = n.line || 1;
+  const href = FLOW.ide === "vscode"
+    ? `vscode://file/${encodeURI(abs)}:${line}`
+    : `idea://open?file=${encodeURIComponent(abs)}&line=${line}`;
+  return `<a class="ide" href="${href}">Open in ${FLOW.ide === "vscode" ? "VS Code" : "IntelliJ"} ↗</a>`;
+}
+const list = (title, items) => items && items.length ? `<h3>${title}</h3><ul>${items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>` : "";
+
+function show(n) {
+  const kind = n.type === "method" ? `${n.layer || "method"} · method` : n.type;
+  const name = n.type === "method" ? `${esc(n.class)}<br>${esc(n.method)}()` : esc(n.label);
+  panel.innerHTML = `
+    <div class="kind">${esc(kind)}${pinned ? '<span class="pin">● pinned</span>' : ""}</div>
+    <h2>${name}</h2>
+    ${n.signature ? `<h3>Signature</h3><code>${esc(n.signature)}</code>` : ""}
+    ${n.file ? `<h3>Location</h3><code>${esc(n.file)}${n.line ? ":" + n.line : ""}</code>${ideLink(n)}` : ""}
+    ${list("What it does", n.summary)}
+    ${list("Side effects", n.sideEffects)}
+    ${list("Throws", n.throws)}`;
+}
+
+function focus(node) {
+  cy.elements().addClass("faded").removeClass("focus");
+  node.closedNeighborhood().removeClass("faded");
+  node.addClass("focus");
+}
+function clearFocus() { cy.elements().removeClass("faded focus"); }
+
+cy.on("mouseover", "node", e => { if (!pinned) { show(e.target.data()); focus(e.target); } });
+cy.on("mouseout", "node", () => { if (!pinned) clearFocus(); });
+cy.on("tap", "node", e => { pinned = e.target; focus(pinned); show(pinned.data()); });
+cy.on("tap", e => { if (e.target === cy) { pinned = null; clearFocus(); panel.innerHTML = '<p class="hint">Hover a block to see what it does.</p>'; } });
+</script>
+</body>
+</html>
